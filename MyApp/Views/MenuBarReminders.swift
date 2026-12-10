@@ -55,18 +55,18 @@ struct MenuBarLabel: View {
     @Environment(MeetingReminderService.self) private var reminders
 
     var body: some View {
-        TimelineView(.everyMinute) { context in
-            if let next = reminders.nextMeeting, reminders.isEnabled {
-                let minutes = Int(next.start.timeIntervalSince(context.date) / 60)
-                if minutes < 60 {
-                    Label("\(max(minutes, 0))m", systemImage: "bell.badge.fill")
-                        .labelStyle(.titleAndIcon)
-                } else {
-                    Image(systemName: "bell.fill")
-                }
+        // Driven by the service's minute clock rather than a TimelineView: a TimelineView inside a
+        // MenuBarExtra label re-renders in a loop and hangs the app at launch.
+        if let next = reminders.nextMeeting, reminders.isEnabled {
+            let minutes = Int(next.start.timeIntervalSince(reminders.currentMinute) / 60)
+            if minutes < 60 {
+                Label("\(max(minutes, 0))m", systemImage: "bell.badge.fill")
+                    .labelStyle(.titleAndIcon)
             } else {
-                Image(systemName: reminders.isEnabled ? "bell.fill" : "bell.slash")
+                Image(systemName: "bell.fill")
             }
+        } else {
+            Image(systemName: reminders.isEnabled ? "bell.fill" : "bell.slash")
         }
     }
 }

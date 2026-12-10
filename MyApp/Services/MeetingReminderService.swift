@@ -62,10 +62,13 @@ final class MeetingReminderService {
     private(set) var calendarStatus = EKEventStore.authorizationStatus(for: .event)
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
     private(set) var problem: String?
+    /// Updated at the start of every minute so countdowns (like the menu bar bell) stay current.
+    private(set) var currentMinute = Date.now
 
     private let store = CalendarService.store
     private let center = UNUserNotificationCenter.current()
     private var monitorTask: Task<Void, Never>?
+    private var clockTask: Task<Void, Never>?
 
     var hasCalendarAccess: Bool { calendarStatus == .fullAccess }
     var hasNotificationAccess: Bool {
@@ -75,11 +78,23 @@ final class MeetingReminderService {
 
     /// The next meeting that hasn't started yet.
     var nextMeeting: UpcomingMeeting? {
-        upcoming.first { $0.start > .now }
+        upcoming.first { $0.start > currentMinute }
     }
 
     private init() {
         registerCategories()
+        startClock()
+    }
+
+    /// Ticks `currentMinute` on each minute boundary. The service lives as long as the app.
+    private func startClock() {
+        clockTask = Task {
+            while !Task.isCancelled {
+                let seconds = 60 - Calendar.current.component(.second, from: .now)
+                try? await Task.sleep(for: .seconds(seconds))
+                currentMinute = .now
+            }
+        }
     }
 
     // MARK: Turning reminders on and off
