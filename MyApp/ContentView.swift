@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var planner = MeetingPlanner()
     @State private var stage: Stage = UserDefaults.standard.bool(forKey: "globeMeet.hasSeenWelcome") ? .planner : .welcome
     @State private var showsLayoutGallery = false
+    @State private var showsReminders = false
+    @Environment(MeetingReminderService.self) private var reminders
 
     private enum Stage {
         case welcome, chooseLayout, planner
@@ -64,6 +66,13 @@ struct ContentView: View {
                             Label("Layout", systemImage: layout.symbol)
                         }
                     }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Meeting Reminders",
+                               systemImage: reminders.isWorking ? "bell.badge.fill" : "bell.slash") {
+                            showsReminders = true
+                        }
+                        .help("Get notified before every meeting on your calendar")
+                    }
                     ToolbarItem(placement: .navigation) {
                         Button("Now", systemImage: "clock.arrow.circlepath") {
                             withAnimation(.snappy) { planner.meetingDate = MeetingPlanner.nextRoundHour() }
@@ -83,9 +92,13 @@ struct ContentView: View {
             .frame(minWidth: 560, minHeight: 600)
             #endif
         }
+        .sheet(isPresented: $showsReminders) {
+            MeetingRemindersView()
+        }
     }
 }
 
 #Preview {
     ContentView()
+        .environment(MeetingReminderService.shared)
 }

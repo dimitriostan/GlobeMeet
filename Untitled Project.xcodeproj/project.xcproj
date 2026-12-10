@@ -41,6 +41,7 @@
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_CFBundleDisplayName": "Globe Meet",
+        "INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription": "Globe Meet reads your calendar so it can remind you 10 minutes before each meeting.",
         "INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription": "Globe Meet adds the meetings you schedule to your calendar.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
