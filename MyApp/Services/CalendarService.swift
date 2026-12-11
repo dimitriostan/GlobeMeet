@@ -18,10 +18,15 @@ enum CalendarService {
         // Keep the event anchored to the organizer's zone so Calendar shows it correctly everywhere.
         event.timeZone = planner.origin.timeZone
         event.notes = planner.calendarNotes
+        if !planner.location.isEmpty {
+            event.location = planner.location
+        }
         if let url = URL(string: planner.videoLink), url.scheme != nil {
             event.url = url
         }
-        event.addAlarm(EKAlarm(relativeOffset: -15 * 60))
+        if let minutes = planner.alertMinutes {
+            event.addAlarm(EKAlarm(relativeOffset: TimeInterval(-minutes * 60)))
+        }
         return event
     }
 

@@ -18,6 +18,9 @@ struct FocusLayout: View {
                              tint: planner.entryRole == .origin ? PlaceRole.destination.tint : PlaceRole.origin.tint)
 
                 HStack(spacing: 8) {
+                    if planner.isLive {
+                        Tag(text: "Live", symbol: "dot.radiowaves.left.and.right", tint: .green)
+                    }
                     ComfortBadge(comfort: planner.comfort(at: planner.otherPlace))
                     if planner.otherDayShift != 0 {
                         Tag(text: planner.dayShiftLabel, symbol: "calendar.badge.exclamationmark", tint: .yellow)
@@ -59,31 +62,11 @@ struct FocusLayout: View {
         }
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $showsDetails) {
-            NavigationStack {
-                Form {
-                    Section("Meeting") {
-                        @Bindable var planner = planner
-                        TextField("Title", text: $planner.title)
-                        TextField("Video call link", text: $planner.videoLink)
-                        TextField("Notes", text: $planner.notes, axis: .vertical)
-                            .lineLimit(3...6)
-                        DurationPicker()
-                    }
-                    Section {
-                        SuggestedTimesView()
-                    }
-                }
-                .navigationTitle("Details")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done", systemImage: "checkmark") { showsDetails = false }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
-            #if os(macOS)
-            .frame(minWidth: 420, minHeight: 420)
-            #endif
+            EventDetailsSheet { showsDetails = false }
+                .presentationDetents([.medium, .large])
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 560)
+                #endif
         }
     }
 

@@ -39,23 +39,56 @@ final class MeetingPlanner {
     private(set) var destination: Place
 
     /// The absolute moment the meeting starts. Shown in the entry place's time zone when editing.
-    var meetingDate: Date
+    /// Setting it (picking a time) stops following the live clock.
+    var meetingDate: Date {
+        get { scheduledDate }
+        set {
+            scheduledDate = newValue
+            isLive = false
+        }
+    }
+    private var scheduledDate: Date
+
+    /// When true, the meeting time follows the current time and updates every minute.
+    private(set) var isLive = true
+
     var durationMinutes = 60
     var title = ""
     var notes = ""
     var videoLink = ""
+    var location = ""
+    /// Minutes before the start that the calendar event alerts; `nil` means no alert.
+    var alertMinutes: Int? = 15
 
     /// Which side's clock the person is typing the meeting time in (e.g. Cupertino time or China time).
     private(set) var entryRole: PlaceRole
 
     init(origin: Place = Place.storedOrigin ?? .currentRegion,
          destination: Place = Place.storedDestination ?? .shanghai,
-         meetingDate: Date = MeetingPlanner.nextRoundHour(),
+         meetingDate: Date = MeetingPlanner.currentMinute(),
          entryRole: PlaceRole = PlaceRole.storedEntry) {
         self.origin = origin
         self.destination = destination
-        self.meetingDate = meetingDate
+        self.scheduledDate = meetingDate
         self.entryRole = entryRole
+    }
+
+    // MARK: - Live time
+
+    /// Goes back to showing the current time, updating every minute.
+    func goLive() {
+        scheduledDate = Self.currentMinute()
+        isLive = true
+    }
+
+    /// Keeps the meeting time on the current minute while live. Run from a view's `.task`
+    /// so it stops when the planner goes away.
+    func followCurrentTime() async {
+        while !Task.isCancelled {
+            if isLive { scheduledDate = Self.currentMinute() }
+            let seconds = 60 - Calendar.current.component(.second, from: .now)
+            try? await Task.sleep(for: .seconds(seconds))
+        }
     }
 
     /// The place whose time zone the time picker uses.
@@ -69,7 +102,10 @@ final class MeetingPlanner {
     func setEntryRole(_ role: PlaceRole) {
         guard role != entryRole else { return }
         let newPlace = role == .origin ? origin : destination
-        meetingDate = Self.convertWallClock(meetingDate, from: entryPlace.timeZone, to: newPlace.timeZone)
+        // While live the time is "now" everywhere, so there's no wall-clock time to carry over.
+        if !isLive {
+            meetingDate = Self.convertWallClock(meetingDate, from: entryPlace.timeZone, to: newPlace.timeZone)
+        }
         entryRole = role
         PlaceRole.storedEntry = role
     }
@@ -79,7 +115,7 @@ final class MeetingPlanner {
     /// Changes the origin. If the time is entered in the origin's zone, the wall-clock time is kept
     /// (9:00 stays 9:00 in the new place); otherwise the meeting stays at the same moment.
     func setOrigin(_ place: Place) {
-        if entryRole == .origin {
+        if entryRole == .origin && !isLive {
             meetingDate = Self.convertWallClock(meetingDate, from: origin.timeZone, to: place.timeZone)
         }
         origin = place
@@ -87,7 +123,7 @@ final class MeetingPlanner {
     }
 
     func setDestination(_ place: Place) {
-        if entryRole == .destination {
+        if entryRole == .destination && !isLive {
             meetingDate = Self.convertWallClock(meetingDate, from: destination.timeZone, to: place.timeZone)
         }
         destination = place
@@ -178,6 +214,7 @@ final class MeetingPlanner {
             "\(destination.name): \(fullString(meetingDate, in: destination))",
             "Duration: \(durationMinutes) min",
         ]
+        if !location.isEmpty { lines.append("Location: \(location)") }
         if !videoLink.isEmpty { lines.append("Join: \(videoLink)") }
         if !notes.isEmpty { lines.append(notes) }
         return lines.joined(separator: "\n")
@@ -225,10 +262,9 @@ final class MeetingPlanner {
 
     // MARK: - Helpers
 
-    static func nextRoundHour(from date: Date = .now) -> Date {
-        let calendar = Calendar.current
-        let start = calendar.dateInterval(of: .hour, for: date)?.start ?? date
-        return start.addingTimeInterval(3600)
+    /// The current time with seconds dropped, used as the starting meeting time.
+    static func currentMinute(from date: Date = .now) -> Date {
+        Calendar.current.dateInterval(of: .minute, for: date)?.start ?? date
     }
 
     /// Re-interprets the wall-clock components of `date` from one zone into another.

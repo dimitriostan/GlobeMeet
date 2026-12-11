@@ -3,9 +3,11 @@ import MapKit
 
 /// A slowly rotating satellite globe used as the app's backdrop.
 /// When places are given, the globe pins them and turns to show the pair.
+/// When interactive, the person can spin, tilt, and zoom it and the automatic rotation stops.
 struct GlobeBackground: View {
     var places: [Place] = []
     var focus: Place?
+    var isInteractive = false
 
     @State private var position: MapCameraPosition = .camera(
         MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: 20, longitude: -100), distance: 28_000_000)
@@ -14,7 +16,7 @@ struct GlobeBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Map(position: $position, interactionModes: []) {
+        Map(position: $position, interactionModes: isInteractive ? .all : []) {
             ForEach(places) { place in
                 Annotation(place.name, coordinate: place.coordinate) {
                     Circle()
@@ -31,21 +33,31 @@ struct GlobeBackground: View {
         }
         .mapStyle(.imagery(elevation: .realistic))
         .mapControlVisibility(.hidden)
-        .allowsHitTesting(false)
+        .allowsHitTesting(isInteractive)
         .overlay {
-            // Darkens the globe so glass cards and text stay readable.
+            // Darkens the globe so glass cards and text stay readable; lighter while exploring.
             LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.15), .black.opacity(0.6)],
                            startPoint: .top, endPoint: .bottom)
+                .opacity(isInteractive ? 0.4 : 1)
+                .allowsHitTesting(false)
         }
         .background(Color.black)
         .ignoresSafeArea()
-        .task(id: focus?.id) {
+        .animation(.smooth, value: isInteractive)
+        .task(id: AnimationKey(focusID: focus?.id, isInteractive: isInteractive)) {
             await animateGlobe()
         }
-        .accessibilityHidden(true)
+        .accessibilityHidden(!isInteractive)
+    }
+
+    private struct AnimationKey: Equatable {
+        let focusID: String?
+        let isInteractive: Bool
     }
 
     private func animateGlobe() async {
+        // While exploring, leave the camera wherever the person puts it.
+        guard !isInteractive else { return }
         if let focus {
             // Fly to the focused place first.
             longitude = focus.longitude
