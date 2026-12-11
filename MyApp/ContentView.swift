@@ -5,7 +5,7 @@ struct ContentView: View {
     @AppStorage("globeMeet.hasSeenWelcome") private var hasSeenWelcome = false
     @AppStorage("globeMeet.layout") private var layout: AppLayout = .cards
 
-    @State private var planner = MeetingPlanner()
+    @Environment(MeetingPlanner.self) private var planner
     @State private var stage: Stage = UserDefaults.standard.bool(forKey: "globeMeet.hasSeenWelcome") ? .planner : .welcome
     @State private var showsLayoutGallery = false
     @State private var showsReminders = false
@@ -142,4 +142,5 @@ struct ContentView: View {
 #Preview {
     ContentView()
         .environment(MeetingReminderService.shared)
+        .environment(MeetingPlanner())
 }

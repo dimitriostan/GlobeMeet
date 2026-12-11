@@ -50,23 +50,17 @@ struct MenuBarReminders: View {
     }
 }
 
-/// Menu bar icon: a bell that shows the minutes until the next meeting when it's within the hour.
+/// Menu bar icon: the bell plus both places' current times, drawn by `MenuBarClock`.
 struct MenuBarLabel: View {
-    @Environment(MeetingReminderService.self) private var reminders
+    let clock: MenuBarClock
 
     var body: some View {
-        // Driven by the service's minute clock rather than a TimelineView: a TimelineView inside a
-        // MenuBarExtra label re-renders in a loop and hangs the app at launch.
-        if let next = reminders.nextMeeting, reminders.isEnabled {
-            let minutes = Int(next.start.timeIntervalSince(reminders.currentMinute) / 60)
-            if minutes < 60 {
-                Label("\(max(minutes, 0))m", systemImage: "bell.badge.fill")
-                    .labelStyle(.titleAndIcon)
-            } else {
-                Image(systemName: "bell.fill")
-            }
+        // Shows a pre-drawn image rather than live views: a TimelineView (or anything that keeps
+        // invalidating) inside a MenuBarExtra label re-renders in a loop and hangs the app at launch.
+        if let image = clock.image {
+            Image(nsImage: image)
         } else {
-            Image(systemName: reminders.isEnabled ? "bell.fill" : "bell.slash")
+            Image(systemName: "bell.fill")
         }
     }
 }
