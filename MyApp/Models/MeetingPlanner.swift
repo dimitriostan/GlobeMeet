@@ -37,6 +37,11 @@ enum MeetingComfort {
 final class MeetingPlanner {
     private(set) var origin: Place
     private(set) var destination: Place
+    /// Additional places shown alongside the main two (e.g. a third office joining the call).
+    private(set) var extraPlaces: [Place]
+
+    /// Every place in the meeting: origin, destination, then the extra places.
+    var allPlaces: [Place] { [origin, destination] + extraPlaces }
 
     /// The absolute moment the meeting starts. Shown in the entry place's time zone when editing.
     /// Setting it (picking a time) stops following the live clock.
@@ -61,16 +66,54 @@ final class MeetingPlanner {
     var alertMinutes: Int? = 15
 
     /// Which side's clock the person is typing the meeting time in (e.g. Cupertino time or China time).
+    /// Ignored while `entryExtraID` points at an added place.
     private(set) var entryRole: PlaceRole
+    /// Set when the meeting time is entered in one of the added places' clocks.
+    private(set) var entryExtraID: String?
 
     init(origin: Place = Place.storedOrigin ?? .currentRegion,
          destination: Place = Place.storedDestination ?? .shanghai,
+         extraPlaces: [Place] = Place.storedExtras,
          meetingDate: Date = MeetingPlanner.currentMinute(),
-         entryRole: PlaceRole = PlaceRole.storedEntry) {
+         entryRole: PlaceRole = PlaceRole.storedEntry,
+         entryExtraID: String? = PlaceRole.storedEntryExtraID) {
         self.origin = origin
         self.destination = destination
+        self.extraPlaces = extraPlaces
         self.scheduledDate = meetingDate
         self.entryRole = entryRole
+        self.entryExtraID = extraPlaces.contains { $0.id == entryExtraID } ? entryExtraID : nil
+    }
+
+    // MARK: - Extra places
+
+    /// Adds a place to the meeting unless it's already one of the places.
+    func addPlace(_ place: Place) {
+        guard !allPlaces.contains(where: { $0.id == place.id }) else { return }
+        extraPlaces.append(place)
+        Place.storedExtras = extraPlaces
+    }
+
+    /// Swaps an extra place for a different one, keeping its position (and color).
+    func replacePlace(_ old: Place, with new: Place) {
+        guard let index = extraPlaces.firstIndex(where: { $0.id == old.id }),
+              !allPlaces.contains(where: { $0.id == new.id }) else { return }
+        // If the time is entered in this place's clock, keep the wall-clock time in the new place.
+        if entryExtraID == old.id {
+            if !isLive {
+                meetingDate = Self.convertWallClock(meetingDate, from: old.timeZone, to: new.timeZone)
+            }
+            setEntryExtraID(new.id)
+        }
+        extraPlaces[index] = new
+        Place.storedExtras = extraPlaces
+    }
+
+    func removePlace(_ place: Place) {
+        // If the time was entered in this place's clock, fall back to From/To; the meeting stays at the same moment.
+        if entryExtraID == place.id { setEntryExtraID(nil) }
+        extraPlaces.removeAll { $0.id == place.id }
+        Place.storedExtras = extraPlaces
     }
 
     // MARK: - Live time
@@ -92,22 +135,42 @@ final class MeetingPlanner {
     }
 
     /// The place whose time zone the time picker uses.
-    var entryPlace: Place { entryRole == .origin ? origin : destination }
+    var entryPlace: Place {
+        if let entryExtraID, let extra = extraPlaces.first(where: { $0.id == entryExtraID }) {
+            return extra
+        }
+        return entryRole == .origin ? origin : destination
+    }
 
-    /// The other place, whose converted time is shown as the answer.
-    var otherPlace: Place { entryRole == .origin ? destination : origin }
+    /// The other main place (From or To), whose converted time is shown as the answer.
+    var otherPlace: Place { entryPlace.id == origin.id ? destination : origin }
 
     /// Switches which time zone the meeting time is entered in.
     /// The wall-clock time is kept, so "9:00" now means 9:00 in the newly chosen place.
     func setEntryRole(_ role: PlaceRole) {
-        guard role != entryRole else { return }
-        let newPlace = role == .origin ? origin : destination
+        setEntryPlace(role == .origin ? origin : destination)
+    }
+
+    /// Switches the meeting time to be entered in any of the places' clocks (From, To, or an added place).
+    /// The wall-clock time is kept, so "9:00" now means 9:00 in the newly chosen place.
+    func setEntryPlace(_ place: Place) {
+        guard place.id != entryPlace.id, allPlaces.contains(where: { $0.id == place.id }) else { return }
         // While live the time is "now" everywhere, so there's no wall-clock time to carry over.
         if !isLive {
-            meetingDate = Self.convertWallClock(meetingDate, from: entryPlace.timeZone, to: newPlace.timeZone)
+            meetingDate = Self.convertWallClock(meetingDate, from: entryPlace.timeZone, to: place.timeZone)
         }
-        entryRole = role
-        PlaceRole.storedEntry = role
+        if place.id == origin.id || place.id == destination.id {
+            entryRole = place.id == origin.id ? .origin : .destination
+            PlaceRole.storedEntry = entryRole
+            setEntryExtraID(nil)
+        } else {
+            setEntryExtraID(place.id)
+        }
+    }
+
+    private func setEntryExtraID(_ id: String?) {
+        entryExtraID = id
+        PlaceRole.storedEntryExtraID = id
     }
 
     // MARK: - Changing places
@@ -115,29 +178,43 @@ final class MeetingPlanner {
     /// Changes the origin. If the time is entered in the origin's zone, the wall-clock time is kept
     /// (9:00 stays 9:00 in the new place); otherwise the meeting stays at the same moment.
     func setOrigin(_ place: Place) {
-        if entryRole == .origin && !isLive {
+        if entryPlace.id == origin.id && !isLive {
             meetingDate = Self.convertWallClock(meetingDate, from: origin.timeZone, to: place.timeZone)
         }
         origin = place
         Place.storedOrigin = place
+        removePlace(place)
     }
 
     func setDestination(_ place: Place) {
-        if entryRole == .destination && !isLive {
+        if entryPlace.id == destination.id && !isLive {
             meetingDate = Self.convertWallClock(meetingDate, from: destination.timeZone, to: place.timeZone)
         }
         destination = place
         Place.storedDestination = place
+        removePlace(place)
     }
 
     /// Swaps both places. The meeting stays at the same moment and the time is still entered in the same city.
+    /// Moves every city one position along: To becomes From, the first added city becomes To, and so on,
+    /// with From moving to the end. With only two cities this simply swaps From and To.
     func swapPlaces() {
-        let oldOrigin = origin
-        origin = destination
-        destination = oldOrigin
-        entryRole = entryRole == .origin ? .destination : .origin
+        // Keep entering the time in the same city, wherever it ends up.
+        let entry = entryPlace
+        var places = allPlaces
+        places.append(places.removeFirst())
+        origin = places[0]
+        destination = places[1]
+        extraPlaces = Array(places.dropFirst(2))
+        if entry.id == origin.id || entry.id == destination.id {
+            entryRole = entry.id == origin.id ? .origin : .destination
+            setEntryExtraID(nil)
+        } else {
+            setEntryExtraID(entry.id)
+        }
         Place.storedOrigin = origin
         Place.storedDestination = destination
+        Place.storedExtras = extraPlaces
         PlaceRole.storedEntry = entryRole
     }
 
@@ -165,19 +242,26 @@ final class MeetingPlanner {
 
     /// Calendar-day difference of the meeting between the two places (−1, 0 or +1).
     var dayShift: Int {
-        func dayNumber(in zone: TimeZone) -> Int {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = zone
-            let parts = calendar.dateComponents([.year, .month, .day], from: meetingDate)
-            let utc = Calendar(identifier: .gregorian).date(from: parts) ?? meetingDate
-            return Int(utc.timeIntervalSinceReferenceDate / 86_400)
-        }
-        return dayNumber(in: destination.timeZone) - dayNumber(in: origin.timeZone)
+        dayNumber(in: destination.timeZone) - dayNumber(in: origin.timeZone)
+    }
+
+    /// Day difference of the meeting at `place` compared with the place the time was entered in.
+    func dayShift(at place: Place) -> Int {
+        dayNumber(in: place.timeZone) - dayNumber(in: entryPlace.timeZone)
+    }
+
+    /// The meeting's calendar date in `zone`, as a day count, so two zones' dates can be compared.
+    private func dayNumber(in zone: TimeZone) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: meetingDate)
+        let utc = Calendar(identifier: .gregorian).date(from: parts) ?? meetingDate
+        return Int(utc.timeIntervalSinceReferenceDate / 86_400)
     }
 
     /// Day difference of the converted place compared with the place the time was entered in.
     var otherDayShift: Int {
-        entryRole == .origin ? dayShift : -dayShift
+        dayShift(at: otherPlace)
     }
 
     var dayShiftLabel: String {
@@ -192,40 +276,34 @@ final class MeetingPlanner {
         MeetingComfort(hour: hour(of: date ?? meetingDate, in: place.timeZone))
     }
 
-    /// Start times on the meeting's day (origin time) that fall in work hours for both places.
+    /// Start times on the meeting's day (origin time) that fall in work hours for every place.
     var suggestedTimes: [Date] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = origin.timeZone
         let startOfDay = calendar.startOfDay(for: meetingDate)
+        let places = allPlaces
         return (0..<48).compactMap { halfHour in
             let candidate = startOfDay.addingTimeInterval(TimeInterval(halfHour * 1800))
-            let ok = comfort(at: origin, for: candidate) == .workHours
-                && comfort(at: destination, for: candidate) == .workHours
+            let ok = places.allSatisfy { comfort(at: $0, for: candidate) == .workHours }
             return ok ? candidate : nil
         }
     }
 
-    /// A ready-to-paste summary of the meeting in both time zones.
+    /// A ready-to-paste summary of the meeting in every place's time zone.
     var shareSummary: String {
         let name = title.isEmpty ? "Meeting" : title
-        var lines = [
-            name,
-            "\(origin.name): \(fullString(meetingDate, in: origin))",
-            "\(destination.name): \(fullString(meetingDate, in: destination))",
-            "Duration: \(durationMinutes) min",
-        ]
+        var lines = [name]
+        lines += allPlaces.map { "\($0.name): \(fullString(meetingDate, in: $0))" }
+        lines.append("Duration: \(durationMinutes) min")
         if !location.isEmpty { lines.append("Location: \(location)") }
         if !videoLink.isEmpty { lines.append("Join: \(videoLink)") }
         if !notes.isEmpty { lines.append(notes) }
         return lines.joined(separator: "\n")
     }
 
-    /// Notes stored with the calendar event, including the time for the other side.
+    /// Notes stored with the calendar event, including the time in every place.
     var calendarNotes: String {
-        var lines = [
-            "\(origin.name): \(fullString(meetingDate, in: origin))",
-            "\(destination.name): \(fullString(meetingDate, in: destination))",
-        ]
+        var lines = allPlaces.map { "\($0.name): \(fullString(meetingDate, in: $0))" }
         if !notes.isEmpty { lines.append(""); lines.append(notes) }
         return lines.joined(separator: "\n")
     }
@@ -288,11 +366,32 @@ extension PlaceRole {
         get { UserDefaults.standard.string(forKey: entryKey) == "destination" ? .destination : .origin }
         set { UserDefaults.standard.set(newValue == .destination ? "destination" : "origin", forKey: entryKey) }
     }
+
+    private static let entryExtraKey = "globeMeet.entryExtraPlace"
+
+    /// The added place whose clock the time is entered in, if one was chosen.
+    static var storedEntryExtraID: String? {
+        get { UserDefaults.standard.string(forKey: entryExtraKey) }
+        set { UserDefaults.standard.set(newValue, forKey: entryExtraKey) }
+    }
 }
 
 extension Place {
     private static let originKey = "globeMeet.origin"
     private static let destinationKey = "globeMeet.destination"
+    private static let extrasKey = "globeMeet.extraPlaces"
+
+    /// The extra places added with the + button.
+    static var storedExtras: [Place] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: extrasKey) else { return [] }
+            return (try? JSONDecoder().decode([Place].self, from: data)) ?? []
+        }
+        set {
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            UserDefaults.standard.set(data, forKey: extrasKey)
+        }
+    }
 
     static var storedOrigin: Place? {
         get { load(originKey) }

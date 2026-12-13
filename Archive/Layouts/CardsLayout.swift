@@ -11,6 +11,7 @@ struct CardsLayout: View {
                             PlaceButton(role: .origin)
                             SwapPlacesButton()
                             PlaceButton(role: .destination)
+                            ExtraPlacesRow()
                         }
                     }
 

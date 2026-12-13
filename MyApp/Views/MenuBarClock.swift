@@ -3,43 +3,73 @@ import SwiftUI
 import AppKit
 import Observation
 
-/// Draws the menu bar item: the reminder bell next to the current time in both places, one above the other.
+/// Draws the menu bar item: the reminder bell next to the current time in two places, one above the other.
+/// With more than two places, it rotates through them two at a time (From and To first, then the added places).
 ///
 /// A MenuBarExtra label only shows a single image or line of text, so the stacked layout is rendered
-/// into an image. It's redrawn only when a shown value changes (each minute, or when a place changes),
-/// and the label keeps showing the same image object in between, so the menu bar never re-renders in a loop.
+/// into an image. It's redrawn only when a shown value changes (each minute, each rotation, or when a place
+/// changes), and the label keeps showing the same image object in between, so the menu bar never re-renders
+/// in a loop.
 @MainActor
 @Observable
 final class MenuBarClock {
     private(set) var image: NSImage?
+    /// Counts rotation steps; the page shown is this modulo the number of pages.
+    private var rotationStep = 0
 
     @ObservationIgnored private let planner: MeetingPlanner
     @ObservationIgnored private let reminders: MeetingReminderService
+
+    /// How long each pair of places stays in the menu bar before switching to the next pair.
+    private static let secondsPerPage = 5
 
     init(planner: MeetingPlanner, reminders: MeetingReminderService) {
         self.planner = planner
         self.reminders = reminders
     }
 
-    /// Redraws whenever the places, the minute, or the next meeting changes. Runs for the life of the app.
+    /// Redraws whenever the places, the minute, the page, or the next meeting changes. Runs for the life of the app.
     func run() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.rotate() }
+            group.addTask { await self.redraw() }
+        }
+    }
+
+    private func rotate() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(Self.secondsPerPage))
+            // Only step when there's more than one page, so a two-place menu bar never redraws needlessly.
+            if planner.allPlaces.count > 2 { rotationStep &+= 1 }
+        }
+    }
+
+    private func redraw() async {
         let planner = planner
         let reminders = reminders
         let states = Observations { @MainActor in
-            State(origin: planner.origin, destination: planner.destination,
-                  minute: reminders.currentMinute, remindersOn: reminders.isEnabled,
-                  minutesToNextMeeting: reminders.nextMeeting.map {
-                      Int($0.start.timeIntervalSince(reminders.currentMinute) / 60)
-                  })
+            let pages = Self.pages(of: planner.allPlaces)
+            return State(pages: pages, currentPage: self.rotationStep % pages.count,
+                         minute: reminders.currentMinute, remindersOn: reminders.isEnabled,
+                         minutesToNextMeeting: reminders.nextMeeting.map {
+                             Int($0.start.timeIntervalSince(reminders.currentMinute) / 60)
+                         })
         }
-        for await state in states {
+        var lastState: State?
+        for await state in states where state != lastState {
+            lastState = state
             image = Self.render(state)
         }
     }
 
+    /// Splits the places into pairs: [From, To], [added 1, added 2], … (the last page may hold one place).
+    private static func pages(of places: [Place]) -> [[Place]] {
+        stride(from: 0, to: places.count, by: 2).map { Array(places[$0..<min($0 + 2, places.count)]) }
+    }
+
     struct State: Equatable, Sendable {
-        let origin: Place
-        let destination: Place
+        let pages: [[Place]]
+        let currentPage: Int
         let minute: Date
         let remindersOn: Bool
         let minutesToNextMeeting: Int?
@@ -51,8 +81,9 @@ final class MenuBarClock {
         let image = renderer.nsImage
         // Template images take the menu bar's own text color in light and dark mode.
         image?.isTemplate = true
-        image?.accessibilityDescription = "\(state.origin.name) \(time(state.minute, in: state.origin)), "
-            + "\(state.destination.name) \(time(state.minute, in: state.destination))"
+        image?.accessibilityDescription = state.pages[state.currentPage]
+            .map { "\($0.name) \(time(state.minute, in: $0))" }
+            .joined(separator: ", ")
         return image
     }
 
@@ -69,9 +100,13 @@ final class MenuBarClock {
         var body: some View {
             HStack(spacing: 5) {
                 bell
-                Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 0) {
-                    row(state.origin)
-                    row(state.destination)
+                // Every page is laid out on top of the others and only the current one is visible,
+                // so the item is always as wide as the widest page and doesn't jump as it rotates.
+                ZStack(alignment: .leading) {
+                    ForEach(state.pages.indices, id: \.self) { index in
+                        page(state.pages[index])
+                            .opacity(index == state.currentPage ? 1 : 0)
+                    }
                 }
                 .font(.system(size: 9, weight: .medium))
                 .monospacedDigit()
@@ -97,12 +132,16 @@ final class MenuBarClock {
             }
         }
 
-        private func row(_ place: Place) -> some View {
-            GridRow {
-                Text(place.name)
-                    .lineLimit(1)
-                Text(time(state.minute, in: place))
-                    .gridColumnAlignment(.trailing)
+        private func page(_ places: [Place]) -> some View {
+            Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 0) {
+                ForEach(places) { place in
+                    GridRow {
+                        Text(place.name)
+                            .lineLimit(1)
+                        Text(time(state.minute, in: place))
+                            .gridColumnAlignment(.trailing)
+                    }
+                }
             }
         }
     }

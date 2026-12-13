@@ -1,44 +1,61 @@
 import SwiftUI
 
-/// Layout 5 — one big sentence with the answer, controls tucked into a bottom glass bar.
+/// The app's layout: one equal card per city showing the meeting time there, and a bottom glass bar
+/// with an equal slot per city (From, To, each added city, and + to add another) plus the time controls.
 struct FocusLayout: View {
     @Environment(MeetingPlanner.self) private var planner
     @State private var showsDetails = false
+    @State private var cardsWidth: CGFloat = 900
+
+    /// Up to this many cards or slots share a row; more wrap onto the next row.
+    private static let maxColumns = 4
+
+    /// One size for every card's time, chosen so the longest time ("10:00 AM") fits the card width.
+    /// Using the same size everywhere keeps all the cards identical, however long each time is.
+    private var timeFontSize: CGFloat {
+        let columns = CGFloat(min(cities.count, Self.maxColumns))
+        let cardWidth = (cardsWidth - 12 * (columns - 1)) / columns
+        // "10:00 AM" in this font is about 4.8× the font size wide; 28 is the card's side padding.
+        return min(60, max(24, (cardWidth - 28) / 4.8))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
 
-            VStack(spacing: 18) {
-                sentenceLine(prefix: "When it’s", place: planner.entryPlace, tint: planner.entryRole.tint)
-                Image(systemName: "arrow.down")
-                    .font(.title2.bold())
-                    .foregroundStyle(.secondary)
-                sentenceLine(prefix: "it will be", place: planner.otherPlace,
-                             tint: planner.entryRole == .origin ? PlaceRole.destination.tint : PlaceRole.origin.tint)
-
+            VStack(spacing: 14) {
                 HStack(spacing: 8) {
+                    Text("Meeting time")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
                     if planner.isLive {
                         Tag(text: "Live", symbol: "dot.radiowaves.left.and.right", tint: .green)
                     }
-                    ComfortBadge(comfort: planner.comfort(at: planner.otherPlace))
-                    if planner.otherDayShift != 0 {
-                        Tag(text: planner.dayShiftLabel, symbol: "calendar.badge.exclamationmark", tint: .yellow)
+                }
+
+                GlassEffectContainer(spacing: 12) {
+                    EqualGrid(items: cities, columns: min(cities.count, Self.maxColumns), spacing: 12) { city in
+                        CityTimeCard(city: city, timeFontSize: timeFontSize)
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardsWidth = $0 }
             }
-            .multilineTextAlignment(.center)
             .padding(.horizontal)
+            .frame(maxWidth: 1000)
             .animation(.snappy, value: planner.meetingDate)
+            .animation(.snappy, value: planner.extraPlaces)
 
             Spacer(minLength: 20)
 
             GlassEffectContainer(spacing: 10) {
                 VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        PlaceButton(role: .origin, compact: true)
-                        SwapPlacesButton()
-                        PlaceButton(role: .destination, compact: true)
+                    EqualGrid(items: slots, columns: min(slots.count, Self.maxColumns), spacing: 10) { slot in
+                        switch slot {
+                        case .origin: PlaceButton(role: .origin, compact: true)
+                        case .destination: PlaceButton(role: .destination, compact: true)
+                        case .extra(let place, let index): ExtraPlaceButton(place: place, tint: PlaceRole.extraTint(at: index))
+                        case .add: AddPlaceButton()
+                        }
                     }
                     TimeZoneQuestion()
                         .padding(.horizontal, 6)
@@ -46,6 +63,8 @@ struct FocusLayout: View {
                         MeetingTimePicker(showsLabel: false, asksTimeZone: false)
                             .labelsHidden()
                         Spacer(minLength: 0)
+                        SwapPlacesButton()
+                            .help(planner.extraPlaces.isEmpty ? "Swap From and To" : "Move every city along one place")
                         Button("Details", systemImage: "square.and.pencil") {
                             showsDetails = true
                         }
@@ -58,7 +77,7 @@ struct FocusLayout: View {
                 .glassEffect(.regular, in: .rect(cornerRadius: 30))
             }
             .padding()
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 760)
         }
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $showsDetails) {
@@ -70,23 +89,205 @@ struct FocusLayout: View {
         }
     }
 
-    private func sentenceLine(prefix: String, place: Place, tint: Color) -> some View {
-        VStack(spacing: 4) {
-            Text(prefix)
-                .font(.title3)
-                .foregroundStyle(.secondary)
+    /// Every city in the meeting, in order, with its color.
+    private var cities: [CityTimeCard.City] {
+        planner.allPlaces.map { place in
+            CityTimeCard.City(place: place, tint: planner.tint(for: place), isEntry: place.id == planner.entryPlace.id)
+        }
+    }
+
+    /// One slot per city in the bottom bar, then the + slot.
+    private var slots: [PlaceSlot] {
+        [.origin, .destination]
+            + planner.extraPlaces.enumerated().map { PlaceSlot.extra($0.element, index: $0.offset) }
+            + [.add]
+    }
+}
+
+// MARK: - City card
+
+/// The meeting time in one city. Every city, main or added, uses the same card.
+private struct CityTimeCard: View {
+    struct City: Identifiable {
+        let place: Place
+        let tint: Color
+        /// True for the city whose clock the meeting time is entered in.
+        let isEntry: Bool
+        var id: String { place.id }
+    }
+
+    let city: City
+    let timeFontSize: CGFloat
+    @Environment(MeetingPlanner.self) private var planner
+
+    var body: some View {
+        let place = city.place
+        let dayShift = planner.dayShift(at: place)
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(city.tint)
+                    .frame(width: 9, height: 9)
+                Text(place.name)
+                    .font(.title3.bold())
+                    .foregroundStyle(city.tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
             Text(planner.timeString(planner.meetingDate, in: place))
-                .font(.system(size: 64, weight: .heavy, design: .rounded))
+                .font(.system(size: timeFontSize, weight: .heavy, design: .rounded))
                 .monospacedDigit()
                 .contentTransition(.numericText())
-                .minimumScaleFactor(0.5)
                 .lineLimit(1)
-            Text("\(planner.dateString(planner.meetingDate, in: place))")
+                // Only a fallback for unusual locales; normally the size above already fits.
+                .minimumScaleFactor(0.6)
+            Text(planner.shortDateString(planner.meetingDate, in: place))
                 .font(.headline)
-            Text("in \(place.name)")
-                .font(.title2.bold())
-                .foregroundStyle(tint)
+            HStack(spacing: 6) {
+                ComfortBadge(comfort: planner.comfort(at: place))
+                if dayShift != 0 {
+                    Tag(text: dayShift > 0 ? "Next day" : "Previous day", symbol: "calendar.badge.exclamationmark", tint: .yellow)
+                }
+            }
+            if city.isEntry {
+                Label("Scheduling in this time", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
         }
-        .shadow(color: .black.opacity(0.4), radius: 10)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glassEffect(.regular.tint(city.tint.opacity(0.15)), in: .rect(cornerRadius: 26))
+        .shadow(color: .black.opacity(0.3), radius: 10)
+        .accessibilityElement(children: .combine)
     }
+}
+
+// MARK: - Bottom bar slots
+
+private enum PlaceSlot: Identifiable {
+    case origin
+    case destination
+    case extra(Place, index: Int)
+    case add
+
+    var id: String {
+        switch self {
+        case .origin: "origin"
+        case .destination: "destination"
+        case .extra(let place, _): "extra-\(place.id)"
+        case .add: "add"
+        }
+    }
+}
+
+/// An added city's slot, styled like the From and To buttons: tap to change the city, ⓧ to remove it.
+private struct ExtraPlaceButton: View {
+    let place: Place
+    let tint: Color
+
+    @Environment(MeetingPlanner.self) private var planner
+    @State private var isChanging = false
+
+    var body: some View {
+        Button {
+            isChanging = true
+        } label: {
+            HStack(spacing: 8) {
+                // Not "mappin.circle.fill": a white pin in a red circle reads as a warning "!".
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.body)
+                    .foregroundStyle(tint)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Also")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(place.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(.rect(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+        .overlay(alignment: .topTrailing) {
+            Button("Remove \(place.name)", systemImage: "xmark.circle.fill") {
+                withAnimation(.snappy) { planner.removePlace(place) }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .padding(8)
+        }
+        .contextMenu {
+            Button("Change City", systemImage: "magnifyingglass") { isChanging = true }
+            Button("Remove", systemImage: "trash", role: .destructive) {
+                withAnimation(.snappy) { planner.removePlace(place) }
+            }
+        }
+        .accessibilityLabel("Also: \(place.name)")
+        .accessibilityHint("Search for a different place")
+        .sheet(isPresented: $isChanging) {
+            PlaceSearchSheet(title: "Change City") { selected in
+                withAnimation(.snappy) { planner.replacePlace(place, with: selected) }
+            }
+        }
+    }
+}
+
+/// The big + slot that adds another city.
+private struct AddPlaceButton: View {
+    @Environment(MeetingPlanner.self) private var planner
+    @State private var isAdding = false
+
+    var body: some View {
+        Button {
+            isAdding = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 28, weight: .bold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, 6)
+                .contentShape(.rect(cornerRadius: 20))
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.roundedRectangle(radius: 20))
+        .tint(.orange)
+        .help("Add another city")
+        .accessibilityLabel("Add a city")
+        .sheet(isPresented: $isAdding) {
+            PlaceSearchSheet(title: "Add a City") { place in
+                withAnimation(.snappy) { planner.addPlace(place) }
+            }
+        }
+    }
+}
+
+#Preview("Two cities") {
+    FocusLayout()
+        .environment(MeetingPlanner(origin: .newYork, destination: .shanghai, extraPlaces: [],
+                                    meetingDate: .now, entryRole: .origin))
+        .background(Color.black)
+        .preferredColorScheme(.dark)
+        .frame(width: 1000, height: 820)
+}
+
+#Preview("Four cities") {
+    FocusLayout()
+        .environment(MeetingPlanner(origin: .newYork, destination: .shanghai,
+                                    extraPlaces: [Place.popular[16], Place.popular[11]],
+                                    meetingDate: .now, entryRole: .origin,
+                                    entryExtraID: Place.popular[11].id))
+        .background(Color.black)
+        .preferredColorScheme(.dark)
+        .frame(width: 1000, height: 820)
 }

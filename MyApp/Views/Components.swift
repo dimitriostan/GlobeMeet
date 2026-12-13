@@ -3,6 +3,41 @@ import SwiftUI
 import EventKitUI
 #endif
 
+// MARK: - Equal grid
+
+/// Lays items out in rows of `columns`. Every cell has the same width, and the cells in a row share
+/// the height of the tallest one, so all the spaces look the same.
+struct EqualGrid<Item: Identifiable, Cell: View>: View {
+    let items: [Item]
+    let columns: Int
+    let spacing: CGFloat
+    @ViewBuilder let cell: (Item) -> Cell
+
+    var body: some View {
+        let columns = max(columns, 1)
+        let rows = stride(from: 0, to: items.count, by: columns).map {
+            Array(items[$0..<min($0 + columns, items.count)])
+        }
+        VStack(spacing: spacing) {
+            ForEach(rows.indices, id: \.self) { rowIndex in
+                let row = rows[rowIndex]
+                HStack(spacing: spacing) {
+                    ForEach(row) { item in
+                        cell(item)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    // Empty cells keep a short last row's spaces the same width as the rows above.
+                    ForEach(row.count..<columns, id: \.self) { _ in
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 // MARK: - Place button
 
 /// A glass button showing the chosen place; tapping it opens the city search.
@@ -138,43 +173,48 @@ struct MeetingTimePicker: View {
                 }
             }
             .environment(\.timeZone, planner.entryPlace.timeZone)
-            .tint(planner.entryRole.tint)
+            .tint(planner.tint(for: planner.entryPlace))
         }
     }
 }
 
-/// "Schedule in which time?" — lets the person type the meeting time in their own city's time
-/// or in the other city's time (for example Cupertino time or China time).
+/// "Schedule in which time?" — lets the person type the meeting time in any of the cities' clocks
+/// (for example Cupertino time, China time, or an added city's time). One equal option per city.
 struct TimeZoneQuestion: View {
     @Environment(MeetingPlanner.self) private var planner
 
+    /// Up to this many options share a row; more wrap onto the next row.
+    private static let maxColumns = 4
+
     var body: some View {
+        let places = planner.allPlaces
         VStack(alignment: .leading, spacing: 8) {
             Label("Schedule in which time?", systemImage: "questionmark.bubble.fill")
                 .font(.subheadline.weight(.semibold))
             GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    option(.origin, place: planner.origin)
-                    option(.destination, place: planner.destination)
+                EqualGrid(items: places, columns: min(places.count, Self.maxColumns), spacing: 8) { place in
+                    option(for: place)
                 }
             }
         }
     }
 
-    private func option(_ role: PlaceRole, place: Place) -> some View {
-        let isSelected = planner.entryRole == role
+    private func option(for place: Place) -> some View {
+        let isSelected = planner.entryPlace.id == place.id
+        let tint = planner.tint(for: place)
         return Button {
-            withAnimation(.snappy) { planner.setEntryRole(role) }
+            withAnimation(.snappy) { planner.setEntryPlace(place) }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? role.tint : .secondary)
+                    .foregroundStyle(isSelected ? tint : .secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(place.name) time")
                         .font(.subheadline.bold())
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    Text("\(place.detail) · \(place.utcOffsetLabel(at: planner.meetingDate))")
+                    // Offset first so it stays visible if a long country name gets cut off.
+                    Text("\(place.utcOffsetLabel(at: planner.meetingDate)) · \(place.detail)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -183,11 +223,11 @@ struct TimeZoneQuestion: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(.rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
-        .glassEffect(isSelected ? .regular.tint(role.tint.opacity(0.35)).interactive() : .regular.interactive(),
+        .glassEffect(isSelected ? .regular.tint(tint.opacity(0.35)).interactive() : .regular.interactive(),
                      in: .rect(cornerRadius: 16))
         .accessibilityLabel("Schedule in \(place.name) time")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -280,6 +320,100 @@ extension MeetingComfort {
     }
 }
 
+// MARK: - Extra places
+
+/// The extra places as cards showing the meeting time there, plus a big + button to add another place.
+struct ExtraPlacesRow: View {
+    @Environment(MeetingPlanner.self) private var planner
+    @State private var isAdding = false
+
+    var body: some View {
+        // Centered when everything fits; scrolls sideways once there are more places than room.
+        ViewThatFits(in: .horizontal) {
+            cards
+            ScrollView(.horizontal) {
+                cards
+            }
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+        }
+        .sheet(isPresented: $isAdding) {
+            PlaceSearchSheet(title: "Add a Place") { place in
+                withAnimation(.snappy) { planner.addPlace(place) }
+            }
+        }
+    }
+
+    private var cards: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(Array(planner.extraPlaces.enumerated()), id: \.element.id) { index, place in
+                    card(for: place, tint: PlaceRole.extraTint(at: index))
+                        .transition(.scale.combined(with: .opacity))
+                }
+                addButton
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var addButton: some View {
+        Button {
+            isAdding = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 30, weight: .bold))
+                .frame(width: 64, height: 64)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.circle)
+        .tint(.orange)
+        .help("Add another place")
+        .accessibilityLabel("Add a place")
+    }
+
+    private func card(for place: Place, tint: Color) -> some View {
+        let comfort = planner.comfort(at: place)
+        let dayShift = planner.dayShift(at: place)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 8, height: 8)
+                Text(place.name)
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+                Button("Remove \(place.name)", systemImage: "xmark.circle.fill") {
+                    withAnimation(.snappy) { planner.removePlace(place) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            Text(planner.timeString(planner.meetingDate, in: place))
+                .font(.title2.weight(.heavy))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+            Label(dayShift == 0 ? comfort.label : "\(comfort.label) · \(dayShift > 0 ? "Next day" : "Previous day")",
+                  systemImage: comfort.symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(comfort.tint)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(.regular.tint(tint.opacity(0.2)), in: .rect(cornerRadius: 20))
+        .contextMenu {
+            Button("Remove", systemImage: "trash", role: .destructive) {
+                withAnimation(.snappy) { planner.removePlace(place) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(place.name), \(planner.timeString(planner.meetingDate, in: place)), \(comfort.label)")
+        .accessibilityAction(named: "Remove") { planner.removePlace(place) }
+    }
+}
+
 // MARK: - Suggested times
 
 /// Chips for start times that are inside work hours for both places.
@@ -289,7 +423,7 @@ struct SuggestedTimesView: View {
     var body: some View {
         let suggestions = planner.suggestedTimes
         VStack(alignment: .leading, spacing: 8) {
-            Label("Best times for both", systemImage: "sparkles")
+            Label(planner.extraPlaces.isEmpty ? "Best times for both" : "Best times for everyone", systemImage: "sparkles")
                 .font(.subheadline.weight(.semibold))
             if suggestions.isEmpty {
                 Text("No overlap in work hours on this day. Look for an orange “Early / Evening” slot instead.")

@@ -25,12 +25,37 @@ enum PlaceRole {
         case .destination: .orange
         }
     }
+
+    /// Colors for the extra places, in the order they were added; repeats after the last one.
+    static func extraTint(at index: Int) -> Color {
+        let palette: [Color] = [.pink, .green, .purple, .yellow, .mint, .indigo, .red, .teal]
+        return palette[index % palette.count]
+    }
+}
+
+extension MeetingPlanner {
+    /// The color used for a place everywhere in the app: From is cyan, To is orange, added places use their own color.
+    func tint(for place: Place) -> Color {
+        if place.id == origin.id { return PlaceRole.origin.tint }
+        if place.id == destination.id { return PlaceRole.destination.tint }
+        if let index = extraPlaces.firstIndex(where: { $0.id == place.id }) { return PlaceRole.extraTint(at: index) }
+        return .secondary
+    }
 }
 
 /// Lets the person search any city in the world or pick a popular business hub.
 struct PlaceSearchSheet: View {
-    let role: PlaceRole
+    let title: String
     let onSelect: (Place) -> Void
+
+    init(role: PlaceRole, onSelect: @escaping (Place) -> Void) {
+        self.init(title: role.title, onSelect: onSelect)
+    }
+
+    init(title: String, onSelect: @escaping (Place) -> Void) {
+        self.title = title
+        self.onSelect = onSelect
+    }
 
     @State private var search = PlaceSearch()
     @Environment(\.dismiss) private var dismiss
@@ -60,7 +85,7 @@ struct PlaceSearchSheet: View {
             .task(id: search.query) {
                 await search.search()
             }
-            .navigationTitle(role.title)
+            .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dismiss() }

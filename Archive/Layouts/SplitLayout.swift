@@ -18,6 +18,8 @@ struct SplitLayout: View {
                     }
                 }
 
+                ExtraPlacesRow()
+
                 VStack(alignment: .leading, spacing: 14) {
                     MeetingTimePicker()
                     DurationPicker()
@@ -75,4 +77,14 @@ struct SplitLayout: View {
         .glassEffect(.regular.tint(role.tint.opacity(0.12)), in: .rect(cornerRadius: 24))
         .animation(.snappy, value: planner.meetingDate)
     }
+}
+
+#Preview {
+    SplitLayout()
+        .environment(MeetingPlanner(origin: .newYork, destination: .shanghai,
+                                    extraPlaces: [Place.popular[16], Place.popular[11]],
+                                    meetingDate: .now, entryRole: .origin))
+        .background(Color.black)
+        .preferredColorScheme(.dark)
+        .frame(width: 1000, height: 760)
 }

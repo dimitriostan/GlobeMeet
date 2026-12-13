@@ -24,9 +24,11 @@ struct EventDetailsSheet: View {
                     LabeledContent("Time zone") {
                         Text("\(planner.entryPlace.name) · \(planner.entryPlace.utcOffsetLabel(at: planner.meetingDate))")
                     }
-                    LabeledContent("In \(planner.otherPlace.name)") {
-                        Text(otherPlaceTimes)
-                            .foregroundStyle(planner.entryRole == .origin ? PlaceRole.destination.tint : PlaceRole.origin.tint)
+                    ForEach(planner.allPlaces.filter { $0.id != planner.entryPlace.id }) { place in
+                        LabeledContent("In \(place.name)") {
+                            Text(times(in: place))
+                                .foregroundStyle(planner.tint(for: place))
+                        }
                     }
                     Picker("Alert", selection: $planner.alertMinutes) {
                         Text("None").tag(Int?.none)
@@ -74,10 +76,9 @@ struct EventDetailsSheet: View {
         }
     }
 
-    /// Start and end of the meeting in the other city, e.g. "Thu, Dec 10, 11:00 – 12:00".
-    private var otherPlaceTimes: String {
-        let place = planner.otherPlace
-        return "\(planner.shortDateString(planner.meetingDate, in: place)), "
+    /// Start and end of the meeting in a city, e.g. "Thu, Dec 10, 11:00 – 12:00".
+    private func times(in place: Place) -> String {
+        "\(planner.shortDateString(planner.meetingDate, in: place)), "
             + "\(planner.timeString(planner.meetingDate, in: place)) – \(planner.timeString(planner.endDate, in: place))"
     }
 }

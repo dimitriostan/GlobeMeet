@@ -15,6 +15,8 @@ struct TimelineLayout: View {
                     }
                 }
 
+                ExtraPlacesRow()
+
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Tap an hour", systemImage: "hand.tap")
                         .font(.headline)

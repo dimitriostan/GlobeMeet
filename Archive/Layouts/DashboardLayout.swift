@@ -16,6 +16,8 @@ struct DashboardLayout: View {
                         PlaceButton(role: .destination, compact: true)
                     }
 
+                    ExtraPlacesRow()
+
                     LazyVGrid(columns: columns, spacing: 12) {
                         Tile(title: "\(planner.origin.name) now", symbol: "clock", tint: .cyan) {
                             LiveClock(place: planner.origin)
