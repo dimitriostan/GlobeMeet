@@ -16,14 +16,14 @@ struct FocusLayout: View {
         let columns = CGFloat(min(cities.count, Self.maxColumns))
         let cardWidth = (cardsWidth - 12 * (columns - 1)) / columns
         // "10:00 AM" in this font is about 4.8× the font size wide; 28 is the card's side padding.
-        return min(60, max(24, (cardWidth - 28) / 4.8))
+        // Capped at 44 so the cards stay short and leave the globe visible.
+        return min(44, max(24, (cardWidth - 28) / 4.8))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 20)
-
-            VStack(spacing: 14) {
+            // The cards sit near the top so the globe shows between them and the bottom bar.
+            VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Text("Meeting time")
                         .font(.title3)
@@ -41,6 +41,7 @@ struct FocusLayout: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardsWidth = $0 }
             }
             .padding(.horizontal)
+            .padding(.top, 8)
             .frame(maxWidth: 1000)
             .animation(.snappy, value: planner.meetingDate)
             .animation(.snappy, value: planner.extraPlaces)
@@ -123,16 +124,24 @@ private struct CityTimeCard: View {
     var body: some View {
         let place = city.place
         let dayShift = planner.dayShift(at: place)
-        VStack(spacing: 6) {
+        // Kept compact (name, time, then date and badges on one line) so the cards don't cover the globe.
+        VStack(spacing: 2) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(city.tint)
-                    .frame(width: 9, height: 9)
+                    .frame(width: 8, height: 8)
                 Text(place.name)
-                    .font(.title3.bold())
+                    .font(.headline)
                     .foregroundStyle(city.tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                if city.isEntry {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help("Scheduling in this time")
+                        .accessibilityLabel("Scheduling in this time")
+                }
             }
             Text(planner.timeString(planner.meetingDate, in: place))
                 .font(.system(size: timeFontSize, weight: .heavy, design: .rounded))
@@ -141,28 +150,41 @@ private struct CityTimeCard: View {
                 .lineLimit(1)
                 // Only a fallback for unusual locales; normally the size above already fits.
                 .minimumScaleFactor(0.6)
-            Text(planner.shortDateString(planner.meetingDate, in: place))
-                .font(.headline)
-            HStack(spacing: 6) {
-                ComfortBadge(comfort: planner.comfort(at: place))
-                if dayShift != 0 {
-                    Tag(text: dayShift > 0 ? "Next day" : "Previous day", symbol: "calendar.badge.exclamationmark", tint: .yellow)
+            // Date and badges share one line when they fit; otherwise the badges drop below the date.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    date
+                    badges(dayShift: dayShift)
+                }
+                VStack(spacing: 4) {
+                    date
+                    HStack(spacing: 6) { badges(dayShift: dayShift) }
                 }
             }
-            if city.isEntry {
-                Label("Scheduling in this time", systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+            .lineLimit(1)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 12)
-        .padding(.vertical, 16)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .glassEffect(.regular.tint(city.tint.opacity(0.15)), in: .rect(cornerRadius: 26))
         .shadow(color: .black.opacity(0.3), radius: 10)
         .accessibilityElement(children: .combine)
+    }
+
+    private var date: some View {
+        Text(planner.shortDateString(planner.meetingDate, in: city.place))
+            .font(.subheadline.weight(.semibold))
+    }
+
+    @ViewBuilder
+    private func badges(dayShift: Int) -> some View {
+        ComfortBadge(comfort: planner.comfort(at: city.place))
+        if dayShift != 0 {
+            // Short form ("+1 day") so it fits next to the comfort badge in a narrow card.
+            Tag(text: dayShift > 0 ? "+1 day" : "−1 day", symbol: "calendar.badge.exclamationmark", tint: .yellow)
+                .help(dayShift > 0 ? "Next day" : "Previous day")
+        }
     }
 }
 
