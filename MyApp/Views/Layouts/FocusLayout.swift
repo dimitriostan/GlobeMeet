@@ -10,6 +10,15 @@ struct FocusLayout: View {
     /// Up to this many cards or slots share a row; more wrap onto the next row.
     private static let maxColumns = 4
 
+    /// The phone gets a tighter bottom bar; the Mac keeps its roomier one.
+    private static var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
     /// One size for every card's time, chosen so the longest time ("10:00 AM") fits the card width.
     /// Using the same size everywhere keeps all the cards identical, however long each time is.
     private var timeFontSize: CGFloat {
@@ -69,15 +78,20 @@ struct FocusLayout: View {
                         Button("Details", systemImage: "square.and.pencil") {
                             showsDetails = true
                         }
+                        #if os(iOS)
+                        // There's no room for the word on a phone; with it the button stretches tall.
+                        .labelStyle(.iconOnly)
+                        .buttonBorderShape(.circle)
+                        #endif
                         .buttonStyle(.glass)
                     }
                     .padding(.horizontal, 6)
                     ScheduleButton()
                 }
-                .padding(14)
+                .padding(Self.isPhone ? 12 : 14)
                 .glassEffect(.regular, in: .rect(cornerRadius: 30))
             }
-            .padding()
+            .padding(Self.isPhone ? 10 : 16)
             .frame(maxWidth: 760)
         }
         .frame(maxWidth: .infinity)

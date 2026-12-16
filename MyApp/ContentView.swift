@@ -54,6 +54,50 @@ struct ContentView: View {
     }
 
     private var plannerScreen: some View {
+        plannerContent
+            .sheet(isPresented: $showsReminders) {
+                MeetingRemindersView()
+            }
+    }
+
+    #if os(iOS)
+    /// On iPhone a navigation bar covers the whole screen and swallows drags meant for the globe,
+    /// so the planner gets a slim row of small buttons instead and the globe stays touchable around it.
+    private var plannerContent: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                smallButton("Now", systemImage: "clock.arrow.circlepath") {
+                    withAnimation(.snappy) { planner.goLive() }
+                }
+                Spacer()
+                smallButton("Explore Globe", systemImage: "globe.europe.africa.fill") {
+                    withAnimation(.smooth) { isExploringGlobe = true }
+                }
+                smallButton("Meeting Reminders",
+                            systemImage: reminders.isWorking ? "bell.badge.fill" : "bell.slash") {
+                    showsReminders = true
+                }
+            }
+            .overlay {
+                Text("Globe Meet")
+                    .font(.subheadline.weight(.semibold))
+                    .allowsHitTesting(false)
+            }
+            .padding(.horizontal)
+            FocusLayout()
+        }
+    }
+
+    private func smallButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: systemImage, action: action)
+            .labelStyle(.iconOnly)
+            .font(.caption2.weight(.semibold))
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.mini)
+    }
+    #else
+    private var plannerContent: some View {
         NavigationStack {
             FocusLayout()
                 .navigationTitle("Globe Meet")
@@ -85,10 +129,8 @@ struct ContentView: View {
                 .containerBackground(.clear, for: .navigation)
                 #endif
         }
-        .sheet(isPresented: $showsReminders) {
-            MeetingRemindersView()
-        }
     }
+    #endif
 
     /// Shown instead of the planner while exploring: a hint and a way back.
     private var exploreControls: some View {
